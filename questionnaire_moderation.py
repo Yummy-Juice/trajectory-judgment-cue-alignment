@@ -1,4 +1,4 @@
-"""Q14 condition-by-interpretation moderation."""
+"""Q14 condition-by-interpretation models and paired-difference comparisons."""
 from pathlib import Path
 import json
 import shutil

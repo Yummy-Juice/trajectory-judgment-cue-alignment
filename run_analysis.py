@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end,  analysis pipeline for the trajectory judgment dataset.
+"""End-to-end analysis pipeline for trajectory judgments, metacognition, and gaze.
 
 Run from this folder with ``python run_analysis.py``. The script discovers
 participants from matched CSV/XLSX stems, applies the prespecified filters,
@@ -32,7 +32,7 @@ import pandas as pd
 from matplotlib.colors import TwoSlopeNorm
 from scipy import stats
 from sklearn.metrics import roc_auc_score
-from statsmodels.formula.api import ols
+from statsmodels.regression.linear_model import OLS
 from statsmodels.stats.multitest import multipletests
 
 warnings.filterwarnings("ignore", category=RuntimeWarning)
@@ -381,7 +381,7 @@ def analyze_dsm(df: pd.DataFrame, representation: str) -> tuple[pd.DataFrame,pd.
                          "high_minus_low":diff,"permutation_p":p,"welch_t":wt.statistic,"welch_p":wt.pvalue})
             gg=g[["rate","auc"]].dropna()
             if len(gg)>=20 and gg.auc.nunique()>2:
-                m=ols("rate ~ auc",data=gg).fit(cov_type="HC3")
+                m=OLS.from_formula("rate ~ auc",data=gg).fit(cov_type="HC3")
                 continuous.append({"representation":representation,"condition":cond,"dyad":dyad,"n":len(gg),"auc_slope":m.params.get("auc",np.nan),"robust_se":m.bse.get("auc",np.nan),"p_value":m.pvalues.get("auc",np.nan),"r_squared":m.rsquared})
     res=pd.DataFrame(rows); cont=pd.DataFrame(continuous)
     if not res.empty:
@@ -422,7 +422,7 @@ def run_r_models(input_path: Path, reuse: bool=False) -> None:
                   'eye_mixed_model_coefficients.csv','eye_model_diagnostics.csv']
         if not all((TABLE_DIR/p).exists() for p in required):
             raise RuntimeError('Requested model reuse but required outputs are missing')
-        write_log('Reusing completed  R models after direct input-table equality check')
+        write_log('Reusing completed R models after direct input-table equality check')
         return
     rscript=shutil.which("Rscript")
     if not rscript:
@@ -581,7 +581,7 @@ def write_runtime_manifest(participants:list[str]) -> None:
     info={"timestamp":datetime.now(ZoneInfo('Asia/Shanghai')).isoformat(),"python":sys.version,"platform":platform.platform(),
           "participants":len(participants),"random_seed":SEED,"command":" ".join(sys.argv)}
     info['python_packages']={name:package_version(name) for name in ['numpy','pandas','scipy','statsmodels','scikit-learn','matplotlib','python-calamine','python-docx']}
-    info['analysis_scope']=' MLE and metric-specific extensions; separate questionnaire behavior source'
+    info['analysis_scope']='Behavior, metacognition, gaze allocation, scanpaths, and questionnaire analyses'
     info['scanpath_bootstrap']={
         'seed':SEED+3,'resamples':3500,'random_stream':'reinitialized for each metric',
         'contrast_order':['permutation_p_fdr','dyad'],
