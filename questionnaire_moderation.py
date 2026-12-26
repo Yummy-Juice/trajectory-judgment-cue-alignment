@@ -9,16 +9,14 @@ from scipy import stats
 from statsmodels.stats.multitest import multipletests
 
 
-def run(root:Path,reuse=False):
-    import ordinal_workflow
-    ordinal_workflow.ensure(root,'questionnaire')
+def run(root:Path,reuse=False,skip_models=False):
+    (root/'outputs/logs').mkdir(parents=True,exist_ok=True)
+    (root/'cache').mkdir(parents=True,exist_ok=True)
     out=root/'questionnaire_public/questionnaire_outputs'
-    q=pd.read_csv(root/'questionnaire_public/questionnaire_data_public.csv',dtype={'respondent_id':str})
-    labels={'3D motion after collision under zero or microgravity; downward gravity need not be considered':'three_d',
-            '2D plane motion after collision, like billiards':'billiards'}
-    q['interpretation']=q.q08_original_q14_zero_gravity_understanding.map(labels)
+    q=pd.read_csv(root/'questionnaire_public/participant_questionnaire_group_codes.csv',dtype={'participant_id':str})
+    q['interpretation']=np.where(q.q14_group_code.eq(1),'three_d',np.where(q.q14_group_code.eq(2),'billiards',None))
     z=pd.read_csv(out/'questionnaire_all_conditions_metrics.csv',dtype={'subject':str})
-    z=z.merge(q[['respondent_id','interpretation']].rename(columns={'respondent_id':'subject'}),on='subject',how='left',validate='many_to_one')
+    z=z.merge(q[['participant_id','interpretation']].rename(columns={'participant_id':'subject'}),on='subject',how='left',validate='many_to_one')
     z=z[z.interpretation.notna()]
     rows=[]; subject_rows=[]
     for metric in ['auc','meta_d','m_ratio','auc_ratio']:
@@ -53,7 +51,10 @@ def run(root:Path,reuse=False):
             same_input=True
         except (AssertionError,ValueError):pass
     can_reuse=reuse and same_input and old_state.get('script_mtime_ns')==rscript.stat().st_mtime_ns
-    if not can_reuse:
+    if not skip_models:
+        import ordinal_workflow
+        ordinal_workflow.ensure(root, 'questionnaire')
+    if not skip_models and not can_reuse:
         cmd=[shutil.which('Rscript'),str(rscript),str(root)]
         with (root/'outputs/logs/questionnaire_models_stdout.log').open('w',encoding='utf-8') as outlog, (root/'outputs/logs/questionnaire_models_stderr.log').open('w',encoding='utf-8') as errlog:
             proc=subprocess.run(cmd,cwd=root,stdout=outlog,stderr=errlog)

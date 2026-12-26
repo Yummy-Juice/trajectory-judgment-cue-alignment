@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """End-to-end analysis pipeline for trajectory judgments, metacognition, and gaze.
 
-Run from this folder with ``python run_analysis.py``. The script discovers
-participants from matched CSV/XLSX stems, applies the prespecified filters,
-caches eye-event extraction, fits mixed models with R and stable ordinal
+Run from this folder with ``python run_analysis.py``. The script reads the data tables, applies QC,
+fits mixed models with R and stable ordinal
 likelihoods, creates publication figures, and writes the Chinese result report.
 """
 from __future__ import annotations
@@ -38,8 +37,7 @@ from statsmodels.stats.multitest import multipletests
 warnings.filterwarnings("ignore", category=RuntimeWarning)
 
 ROOT = Path(__file__).resolve().parent
-BEHAVIOR_DIR = ROOT / "behavioral_data"
-EYE_DIR = ROOT / "eye_tracking_data"
+DATA = ROOT / "data"
 CACHE_DIR = ROOT / "cache"
 OUT_DIR = ROOT / "outputs"
 TABLE_DIR = OUT_DIR / "tables"
@@ -116,70 +114,14 @@ def type2_auc(g: pd.DataFrame) -> float:
     return float(roc_auc_score(g["correct"], g["confidence"]))
 
 
-def discover_participants() -> tuple[list[str], pd.DataFrame]:
-    b = {p.stem for p in BEHAVIOR_DIR.glob("*.csv")}
-    e = {p.stem for p in EYE_DIR.glob("*.xlsx")}
-    matched = sorted(b & e)
-    audit = pd.DataFrame({
-        "category": ["behavior_files", "eye_files", "matched_participants", "behavior_without_eye", "eye_without_behavior"],
-        "count": [len(b), len(e), len(matched), len(b-e), len(e-b)],
-        "identifiers": ["", "", "", ";".join(sorted(b-e)), ";".join(sorted(e-b))]
-    })
-    return matched, audit
-
-
-def load_behavior(participants: list[str]) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    rows = []
-    file_audit = []
-    for subject in participants:
-        path = BEHAVIOR_DIR / f"{subject}.csv"
-        try:
-            d = pd.read_csv(path)
-        except Exception as exc:
-            file_audit.append({"subject": subject, "status": "read_error", "detail": str(exc)})
-            continue
-        missing = sorted(set(["TrialNumber","Gravity","Target","ExpectedAnswer","LeftVelY","LeftScale","RightScale","UserAnswer","AnswerTime","ConfidenceRating","ConfidenceTime"]) - set(d.columns))
-        if missing:
-            file_audit.append({"subject": subject, "status": "missing_columns", "detail": ";".join(missing)})
-            continue
-        d = d.copy()
-        d["subject"] = subject
-        d["row_order"] = np.arange(1, len(d) + 1)
-        d["condition"] = np.where(pd.to_numeric(d["Gravity"], errors="coerce").eq(1), "gravity", "zero_gravity")
-        d["valid_response"] = pd.to_numeric(d["UserAnswer"], errors="coerce").isin([0, 1])
-        d["correct"] = np.where(d["valid_response"], (d["UserAnswer"] == d["ExpectedAnswer"]).astype(int), np.nan)
-        d["confidence_valid"] = pd.to_numeric(d["ConfidenceRating"], errors="coerce").between(1, 7) & d["valid_response"]
-        d["answer_rt_valid"] = pd.to_numeric(d["AnswerTime"], errors="coerce").gt(0) & d["valid_response"]
-        d["confidence_rt_valid"] = pd.to_numeric(d["ConfidenceTime"], errors="coerce").gt(0) & d["confidence_valid"]
-        d["confidence"] = pd.to_numeric(d["ConfidenceRating"], errors="coerce").where(d["confidence_valid"])
-        d["answer_rt"] = pd.to_numeric(d["AnswerTime"], errors="coerce").where(d["answer_rt_valid"])
-        d["confidence_rt"] = pd.to_numeric(d["ConfidenceTime"], errors="coerce").where(d["confidence_rt_valid"])
-        d["expected_answer"] = pd.to_numeric(d["ExpectedAnswer"], errors="coerce")
-        d["velocity"] = pd.to_numeric(d["LeftVelY"], errors="coerce")
-        d["left_scale"] = pd.to_numeric(d["LeftScale"], errors="coerce")
-        d["right_scale"] = pd.to_numeric(d["RightScale"], errors="coerce")
-        d["size_pair"] = d["left_scale"].map(lambda v:f"{v:.1f}") + "_" + d["right_scale"].map(lambda v:f"{v:.1f}")
-        d["target"] = pd.to_numeric(d["Target"], errors="coerce")
-        d["trial_c"] = (d["row_order"] - d["row_order"].mean()) / d["row_order"].std(ddof=0)
-        d["trial_c2"] = d["trial_c"] ** 2
-        d["log_answer_rt"] = np.log(d["answer_rt"])
-        d["log_confidence_rt"] = np.log(d["confidence_rt"])
-        d["occlusion_hidden"] = pd.to_numeric(d.get("OcclusionHiddenDurationMs"), errors="coerce")
-        d["occlusion_start"] = pd.to_numeric(d.get("OcclusionStartTimeMs"), errors="coerce")
-        d["option_distance"] = np.sqrt((pd.to_numeric(d.get("TrueLandingX"),errors="coerce")-pd.to_numeric(d.get("FalseLandingX"),errors="coerce"))**2 +
-                                       (pd.to_numeric(d.get("TrueLandingY"),errors="coerce")-pd.to_numeric(d.get("FalseLandingY"),errors="coerce"))**2)
-        rows.append(d)
-        file_audit.append({"subject":subject,"status":"ok","detail":f"rows={len(d)}"})
-    trial = pd.concat(rows, ignore_index=True)
-
-    qc_rows = []
-    for (subject, cond), g in trial.groupby(["subject","condition"], observed=True):
-        valid = g[g["valid_response"]]
-        conf = g[g["confidence_valid"]]
-        qc_rows.append({"subject":subject,"condition":cond,"n_rows":len(g),"n_valid":len(valid),
-                        "n_correct":int(valid["correct"].sum()),"n_error":int((1-valid["correct"]).sum()),
-                        "n_confidence":len(conf),"n_conf_correct":int(conf["correct"].sum()),"n_conf_error":int((1-conf["correct"]).sum())})
-    qc = pd.DataFrame(qc_rows)
+def load_behavior():
+    qc = pd.read_csv(DATA / "behavior_qc.csv")
+    trial = pd.read_csv(DATA / "trial_model.csv", float_precision="round_trip")
+    trial["trial_c2"] = trial.trial_c ** 2
+    trial["answer_rt"] = np.exp(trial.log_answer_rt)
+    trial["confidence_rt"] = np.exp(trial.log_confidence_rt)
+    trial["valid_response"] = trial.correct.notna()
+    trial["confidence_valid"] = trial.confidence.notna()
     bq = CONFIG["behavior_qc"]; aq = CONFIG["auc_qc"]
     qc["condition_behavior_pass"] = (qc.n_valid >= bq["minimum_valid_trials_per_condition"]) & (qc.n_correct >= bq["minimum_correct_trials_per_condition"]) & (qc.n_error >= bq["minimum_error_trials_per_condition"])
     qc["condition_auc_pass"] = (qc.n_confidence >= aq["minimum_confidence_trials_per_condition"]) & (qc.n_conf_correct >= aq["minimum_correct_trials_per_condition"]) & (qc.n_conf_error >= aq["minimum_error_trials_per_condition"])
@@ -191,8 +133,7 @@ def load_behavior(participants: list[str]) -> tuple[pd.DataFrame, pd.DataFrame, 
     trial["auc_included"] = trial["auc_included"].astype(int)
     trial["confidence_between"] = trial.groupby("subject")["confidence"].transform("mean")
     trial["confidence_within"] = trial["confidence"] - trial["confidence_between"]
-    trial["occlusion_hidden_c"] = (trial["occlusion_hidden"] - trial["occlusion_hidden"].mean()) / trial["occlusion_hidden"].std(ddof=0)
-    return trial, qc.merge(subj_qc,on="subject",how="left"), pd.DataFrame(file_audit)
+    return trial, qc.merge(subj_qc, on="subject", how="left")
 
 
 def summarize_behavior(trial: pd.DataFrame, qc: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -214,82 +155,9 @@ def summarize_behavior(trial: pd.DataFrame, qc: pd.DataFrame) -> tuple[pd.DataFr
     return summary, effects
 
 
-AOI_ALIAS = {"lift_ball":"left_ball","left_ball":"left_ball","right_ball":"right_ball","up_point":"up_point","down_point":"down_point"}
-AOI_REGION = {"left_ball":"ball","right_ball":"ball","up_point":"position","down_point":"position"}
-
-
-def extract_eye_file(subject: str, path: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
-    usecols=["Time(s)","Eye State","AOI","in_trial","TOI"]
-    d=pd.read_excel(path,sheet_name="MainData",usecols=usecols,engine="calamine")
-    d.columns=[str(c).strip() for c in d.columns]
-    d["time"]=pd.to_numeric(d["Time(s)"],errors="coerce")
-    d["condition"]=d["TOI"].astype("string").str.strip()
-    d=d[d.condition.isin(CONDITIONS) & d.time.notna()].copy()
-    if d.empty:
-        return pd.DataFrame(),pd.DataFrame([{"subject":subject,"condition":"missing","n_samples":0}])
-    d=d.sort_values("time",kind="stable").reset_index(drop=True)
-    dt=np.diff(d.time.to_numpy(float)); dt=dt[(dt>0)&(dt<0.2)]
-    sample_dt=float(np.median(dt)) if len(dt) else 1/60
-    max_gap=sample_dt*float(CONFIG["eye_qc"]["maximum_gap_multiplier"])
-    state=d["Eye State"].astype("string").str.strip()
-    d["non_gap"]=state.ne("Gap") & state.notna()
-    d["fixation"]=state.isin(["注视","Fixation","fixation"])
-    d["aoi_clean"]=d["AOI"].astype("string").str.strip().map(AOI_ALIAS)
-    d["region"]=d["aoi_clean"].map(AOI_REGION)
-    qc=[]
-    for cond,g in d.groupby("condition",observed=True):
-        qc.append({"subject":subject,"condition":cond,"n_samples":len(g),"non_gap_samples":int(g.non_gap.sum()),
-                   "non_gap_coverage":float(g.non_gap.mean()),"recognized_aoi_samples":int(g.aoi_clean.notna().sum()),"sample_interval_s":sample_dt})
-
-    events=[]; current=None
-    for row in d[["time","condition","fixation","aoi_clean","region"]].itertuples(index=False):
-        valid=bool(row.fixation) and pd.notna(row.aoi_clean)
-        if not valid:
-            if current is not None: events.append(current); current=None
-            continue
-        if current is None or row.condition!=current["condition"] or row.aoi_clean!=current["aoi"] or row.time-current["end_time"]>max_gap:
-            if current is not None: events.append(current)
-            current={"subject":subject,"condition":row.condition,"aoi":row.aoi_clean,"region":row.region,
-                     "start_time":float(row.time),"end_time":float(row.time),"n_samples":1,"sample_dt":sample_dt}
-        else:
-            current["end_time"]=float(row.time); current["n_samples"]+=1
-    if current is not None: events.append(current)
-    ev=pd.DataFrame(events)
-    if not ev.empty:
-        ev["duration_s"]=(ev.end_time-ev.start_time+ev.sample_dt).clip(lower=ev.sample_dt)
-        ev["event_order"]=np.arange(len(ev))
-    q=pd.DataFrame(qc)
-    if not ev.empty:
-        counts=ev.groupby("condition").size().rename("fixation_events").reset_index()
-        q=q.merge(counts,on="condition",how="left")
-    if "fixation_events" not in q.columns:
-        q["fixation_events"] = 0
-    else:
-        q["fixation_events"] = q["fixation_events"].fillna(0)
-    q["fixation_events"] = q["fixation_events"].astype(int)
-    return ev,q
-
-
-def process_eye(participants: list[str], rebuild: bool=False) -> tuple[pd.DataFrame,pd.DataFrame,pd.DataFrame]:
-    event_cache=CACHE_DIR/"eye_events.csv.gz"; qc_cache=CACHE_DIR/"eye_qc.csv"
-    if event_cache.exists() and qc_cache.exists() and not rebuild:
-        write_log("Loading cached eye events")
-        ev=pd.read_csv(event_cache,compression="gzip",dtype={"subject":str})
-        qc=pd.read_csv(qc_cache,dtype={"subject":str})
-    else:
-        all_ev=[]; all_qc=[]; errors=[]
-        for i,subject in enumerate(participants,1):
-            try:
-                ev,q=extract_eye_file(subject,EYE_DIR/f"{subject}.xlsx")
-                all_ev.append(ev); all_qc.append(q)
-            except Exception as exc:
-                errors.append({"subject":subject,"error":f"{type(exc).__name__}: {exc}"})
-            if i==1 or i%25==0 or i==len(participants): write_log(f"Eye extraction {i}/{len(participants)}")
-        ev=pd.concat(all_ev,ignore_index=True) if all_ev else pd.DataFrame()
-        qc=pd.concat(all_qc,ignore_index=True) if all_qc else pd.DataFrame()
-        ev.to_csv(event_cache,index=False,compression="gzip")
-        qc.to_csv(qc_cache,index=False,encoding="utf-8-sig")
-        save_csv(pd.DataFrame(errors),"eye_file_errors.csv")
+def process_eye():
+    qc = pd.read_csv(DATA / "eye_qc.csv")
+    regions = pd.read_csv(DATA / "eye_tracking_metrics.csv", float_precision="round_trip")
     eq=CONFIG["eye_qc"]
     qc["condition_primary_pass"]=(qc.non_gap_coverage>=eq["primary_non_gap_coverage"])&(qc.fixation_events>=eq["minimum_fixation_events_per_condition"])
     for threshold in eq["sensitivity_non_gap_coverage"]:
@@ -303,48 +171,35 @@ def process_eye(participants: list[str], rebuild: bool=False) -> tuple[pd.DataFr
         z=qc.groupby("subject")[col].all().rename(flag).reset_index()
         sq=sq.merge(z,on="subject",how="left")
         sq[flag]=sq[flag].fillna(False)&sq["conditions"].eq(2)
-    ev=ev.merge(sq[["subject","eye_included"]],on="subject",how="left")
-    metrics=[]
-    inc=ev[ev.eye_included.fillna(False)].copy()
-    for (subject,condition,region),g in inc.groupby(["subject","condition","region"],observed=True):
-        total=g.duration_s.sum(); denom=inc[(inc.subject==subject)&(inc.condition==condition)].duration_s.sum()
-        metrics.append({"subject":subject,"condition":condition,"region":region,"total_fixation_time":total,
-                        "fixation_count":len(g),"mean_fixation_time":g.duration_s.mean(),"fixation_time_ratio":total/denom if denom>0 else np.nan})
-    met=pd.DataFrame(metrics)
+    regions = regions.merge(sq[["subject", "eye_included"]], on="subject")
+    met = regions.loc[regions.eye_included].drop(columns="eye_included").copy()
+    met["mean_fixation_time"] = met.total_fixation_time / met.fixation_count
+    total = met.groupby(["subject", "condition"]).total_fixation_time.transform("sum")
+    met["fixation_time_ratio"] = met.total_fixation_time / total
     eps=1e-5
     if not met.empty:
         met["fixation_time_ratio_logit"]=np.log(np.clip(met.fixation_time_ratio,eps,1-eps)/(1-np.clip(met.fixation_time_ratio,eps,1-eps)))
         for c in ["total_fixation_time","fixation_count","mean_fixation_time"]: met[f"{c}_log1p"]=np.log1p(met[c])
-    return ev,qc.merge(sq,on="subject",how="left"),met
+    return regions, qc.merge(sq, on="subject"), met
 
 
-def build_dyads(events: pd.DataFrame, behavior_summary: pd.DataFrame) -> tuple[pd.DataFrame,pd.DataFrame,pd.DataFrame,pd.DataFrame]:
-    auc=behavior_summary[["subject","condition","auc"]].dropna()
-    eligible=set(auc.subject)&set(events.loc[events.eye_included.fillna(False),"subject"])
-    e=events[events.subject.isin(eligible)&events.eye_included.fillna(False)].sort_values(["subject","event_order"]).copy()
-    e["log_duration"]=np.log(e.duration_s.clip(lower=1e-6))
-    e["duration_class"]=e.groupby("subject")["log_duration"].transform(lambda x:np.where(x>x.median(),"LONG","MED"))
-    event_rows=[]; duration_rows=[]; subject_totals=[]
-    for subject,g0 in e.groupby("subject",sort=False):
-        total=0
-        g0=g0.sort_values("event_order").copy()
-        g0["condition_block"] = g0.condition.ne(g0.condition.shift()).cumsum()
-        for cond in CONDITIONS:
-            ed_total=Counter(); dd_total=Counter(); ntrans=0
-            for _,g in g0[g0.condition.eq(cond)].groupby("condition_block",sort=False):
-                nxt=g.shift(-1); valid=nxt.condition.eq(g.condition)
-                eg=g[valid]; ng=nxt[valid]
-                ed_total.update((eg.region+"->"+ng.region).tolist())
-                dd_total.update((eg.region+"_"+eg.duration_class+"->"+ng.region+"_"+ng.duration_class).tolist())
-                ntrans += int(valid.sum())
-            total+=ntrans
-            for dyad in ["ball->ball","ball->position","position->ball","position->position"]:
-                count=int(ed_total.get(dyad,0)); event_rows.append({"subject":subject,"condition":cond,"dyad":dyad,"count":count,"total_transitions":ntrans,"rate":count/ntrans if ntrans else np.nan})
-            labels=[f"{a}_{u}->{b}_{v}" for a in ["ball","position"] for u in ["MED","LONG"] for b in ["ball","position"] for v in ["MED","LONG"]]
-            for dyad in labels:
-                count=int(dd_total.get(dyad,0)); duration_rows.append({"subject":subject,"condition":cond,"dyad":dyad,"count":count,"total_transitions":ntrans,"rate":count/ntrans if ntrans else np.nan})
-        subject_totals.append({"subject":subject,"dyad_total":total})
-    totals=pd.DataFrame(subject_totals)
+def build_dyads(events, behavior_summary):
+    auc = behavior_summary[["subject", "condition", "auc"]].dropna()
+    subjects = sorted(set(auc.subject) & set(events.loc[events.eye_included, "subject"]))
+    counts = pd.read_csv(DATA / "scanpath_counts.csv")
+    keys = ["subject", "condition", "dyad"]
+    counts = counts.set_index(keys)["count"]
+    states = [region + "_" + duration for region in ["ball", "position"] for duration in ["MED", "LONG"]]
+    labels = [a + "->" + b for a in states for b in states]
+    index = pd.MultiIndex.from_product([subjects, CONDITIONS, labels], names=keys)
+    duration_rows = counts.reindex(index, fill_value=0).reset_index()
+    collapsed = duration_rows.copy()
+    collapsed["dyad"] = collapsed.dyad.str.replace("_(MED|LONG)", "", regex=True)
+    event_rows = collapsed.groupby(keys, sort=False, as_index=False)["count"].sum()
+    for rows in (event_rows, duration_rows):
+        rows["total_transitions"] = rows.groupby(keys[:2])["count"].transform("sum")
+        rows["rate"] = rows["count"] / rows.total_transitions
+    totals = event_rows.groupby("subject")["count"].sum().rename("dyad_total").reset_index()
     threshold=float(totals.dyad_total.mean()-CONFIG["spam_dsm_qc"]["dyad_total_sd_cutoff"]*totals.dyad_total.std(ddof=1))
     totals["spam_included"]=totals.dyad_total>=threshold
     totals["m_minus_2sd_threshold"]=threshold
@@ -603,8 +458,7 @@ def robustness_tables(trial:pd.DataFrame,summary:pd.DataFrame,eye_events:pd.Data
         z=g[["accuracy","auc"]].dropna();r,p=stats.pearsonr(z.accuracy,z.auc);rs,ps=stats.spearmanr(z.accuracy,z.auc)
         corr.append({"condition":cond,"n":len(z),"pearson_r":r,"pearson_p":p,"spearman_rho":rs,"spearman_p":ps})
     save_csv(pd.DataFrame(corr),"accuracy_auc_correlations.csv")
-    option=trial.groupby(["condition","velocity"]).agg(n=("option_distance","size"),distance_mean=("option_distance","mean"),distance_sd=("option_distance","std"),
-        hidden_duration_mean=("occlusion_hidden","mean"),hidden_duration_sd=("occlusion_hidden","std"),occlusion_start_mean=("occlusion_start","mean"),first_boundary_levels=("FirstBoundaryType",lambda x:';'.join(sorted(set(x.dropna().astype(str)))))).reset_index()
+    option = pd.read_csv(DATA / "stimulus_summary.csv")
     save_csv(option,"stimulus_generation_checks.csv")
     # Leave-one-participant-out stability of paired condition effects.
     loo=[]
@@ -620,7 +474,7 @@ def robustness_tables(trial:pd.DataFrame,summary:pd.DataFrame,eye_events:pd.Data
     sens=[];eq=eye_qc.drop_duplicates("subject")
     for pct,col in [(40,"eye_included_40"),(50,"eye_included"),(60,"eye_included_60")]:
         ids=set(eq.loc[eq[col].fillna(False),"subject"]);ev=eye_events[eye_events.subject.isin(ids)].copy()
-        m=ev.groupby(["subject","condition","region"]).duration_s.sum().rename("dur").reset_index()
+        m = ev.rename(columns={"total_fixation_time": "dur"})
         m["ratio"]=m.dur/m.groupby(["subject","condition"]).dur.transform("sum")
         w=m.pivot(index="subject",columns=["condition","region"],values="ratio").dropna()
         if len(w):
@@ -636,18 +490,20 @@ def robustness_tables(trial:pd.DataFrame,summary:pd.DataFrame,eye_events:pd.Data
 
 def main() -> None:
     parser=argparse.ArgumentParser()
-    for flag in ['rebuild-eye','skip-models','reuse-models','skip-report','skip-figures','skip-simulations','skip-questionnaire']:
+    for flag in ['skip-models','reuse-models','skip-report','skip-figures','skip-simulations','skip-questionnaire']:
         parser.add_argument('--'+flag,action='store_true')
     args=parser.parse_args()
     ensure_dirs();setup_plot_style();(LOG_DIR/"pipeline.log").write_text("",encoding="utf-8")
-    participants,file_match=discover_participants();write_log(f"Matched participants: {len(participants)}");save_csv(file_match,"file_matching_audit.csv");write_runtime_manifest(participants)
-    trial,qc,file_audit=load_behavior(participants);save_csv(file_audit,"behavior_file_audit.csv");save_csv(qc,"behavior_qc_by_condition.csv")
+    trial, qc = load_behavior()
+    participants = sorted(qc.subject.unique())
+    write_runtime_manifest(participants)
+    save_csv(qc, "behavior_qc_by_condition.csv")
     summary,effects=summarize_behavior(trial,qc)
     import metacognition_analysis
     summary,effects=metacognition_analysis.extend_summary(sys.modules[__name__],trial,summary,qc)
     save_csv(summary,"participant_condition_summary.csv");save_csv(effects,"paired_condition_effects.csv")
     write_log(f"Behavior included: {trial.drop_duplicates('subject').behavior_included.sum()}; AUC included: {trial.drop_duplicates('subject').auc_included.sum()}")
-    events,eye_qc,eye_metrics=process_eye(participants,args.rebuild_eye);save_csv(eye_qc,"eye_qc_by_condition.csv");save_csv(eye_metrics,"eye_metrics_subject_condition_region.csv")
+    events,eye_qc,eye_metrics=process_eye();save_csv(eye_qc,"eye_qc_by_condition.csv");save_csv(eye_metrics,"eye_metrics_subject_condition_region.csv")
     er,dr,totals,auc=build_dyads(events,summary);save_csv(er,"event_dyad_subject_rates.csv");save_csv(dr,"duration_dyad_subject_rates.csv");save_csv(totals,"spam_dsm_dyad_qc.csv")
     event_res,event_cont=analyze_dsm(er,"event");dur_res,dur_cont=analyze_dsm(dr,"duration");dsm=pd.concat([event_res,dur_res],ignore_index=True);cont=pd.concat([event_cont,dur_cont],ignore_index=True)
     save_csv(dsm,"dsm_results_all.csv");save_csv(cont,"dsm_continuous_auc_sensitivity.csv")
@@ -656,9 +512,10 @@ def main() -> None:
     for rep,df in [("event",er),("duration",dr)]:
         for (cond,dyad),g in df.groupby(["condition","dyad"]):support.append({"representation":rep,"condition":cond,"dyad":dyad,"n_participants":g.subject.nunique(),"s_support":(g['count']>0).mean(),"i_support_total":g['count'].sum(),"mean_normalized_i_support":g.rate.mean()})
     save_csv(pd.DataFrame(support),"spam_support_summary.csv")
-    flow=sample_flow(trial,eye_qc,totals);save_csv(flow,"sample_flow.csv");robustness_tables(trial,summary,events,eye_qc)
+    flow=sample_flow(qc,eye_qc,totals);save_csv(flow,"sample_flow.csv");robustness_tables(trial,summary,events,eye_qc)
     model_input=prepare_r_input(trial,eye_metrics)
-    run_r_models(model_input,reuse=args.skip_models or args.reuse_models)
+    if not args.skip_models:
+        run_r_models(model_input,reuse=args.reuse_models)
     normalize_model_diagnostics()
     metacognition_analysis.coupling_interpretation(sys.modules[__name__])
     if not args.skip_questionnaire:
@@ -671,7 +528,7 @@ def main() -> None:
         if proc.returncode:raise RuntimeError('Questionnaire analysis failed: '+proc.stderr)
         # Additional paired-condition interaction tests are reported separately in S14.
         import questionnaire_moderation
-        questionnaire_moderation.run(ROOT,reuse=args.reuse_models)
+        questionnaire_moderation.run(ROOT, reuse=args.reuse_models, skip_models=args.skip_models)
     if not args.skip_simulations:
         import design_simulations
         design_simulations.run(ROOT,write_log)
@@ -691,7 +548,7 @@ def main() -> None:
         (LOG_DIR/"report_stdout.log").write_text(proc.stdout,encoding="utf-8");(LOG_DIR/"report_stderr.log").write_text(proc.stderr,encoding="utf-8")
         if proc.returncode:raise RuntimeError(f"Report generation failed (exit {proc.returncode}): {proc.stderr}")
     write_log("Analysis pipeline completed successfully")
-    summary_json['complete_workflow']=not any([args.skip_report,args.skip_figures,args.skip_simulations,args.skip_questionnaire])
+    summary_json['complete_workflow']=not any([args.skip_models,args.skip_report,args.skip_figures,args.skip_simulations,args.skip_questionnaire])
     summary_json['status']='completed' if summary_json['complete_workflow'] else 'partial_workflow_completed'
     summary_json['completed_at']=datetime.now(ZoneInfo('Asia/Shanghai')).isoformat()
     if (TABLE_DIR/'mixed_model_power_summary.csv').exists():

@@ -1,0 +1,33 @@
+variable,description,unit_or_code
+participant_id,Anonymous public participant code,identifier
+q13_group_code,Question 13 response category for gravity task,0=other or excluded response; 1=3D gravity understanding; 2=2D billiards-like understanding
+q14_group_code,Question 14 response category for zero-gravity task,0=other or excluded response; 1=3D zero/microgravity understanding; 2=2D billiards-like understanding
+subject,Anonymous public participant code matching participant_id,identifier
+condition,Experimental condition,gravity or zero_gravity
+n_condition_trials,Task rows recorded in the condition,count
+n_valid_choices,Valid binary stimulus-response pairs,count
+n_correct_choices,Correct valid choices,count
+n_error_choices,Incorrect valid choices,count
+choice_qc_pass,Passes condition-specific choice QC,boolean
+n_valid_confidence_trials,Valid choices with integer confidence from 1 to 7,count
+n_correct_confidence_trials,Correct trials with valid confidence,count
+n_error_confidence_trials,Incorrect trials with valid confidence,count
+confidence_qc_pass,Passes condition-specific confidence QC,boolean
+accuracy,Condition-specific proportion correct,proportion
+answer_rt_median,Median positive decision response time,milliseconds
+answer_rt_mean,Mean positive decision response time,milliseconds
+confidence_mean,Mean valid confidence rating,1 to 7
+confidence_rt_median,Median positive confidence response time,milliseconds
+auc,Type-2 ROC area under curve,dimensionless
+meta_d,Meta-d-prime,dimensionless
+m_ratio,Signed M-ratio,dimensionless
+auc_ratio,AUC-ratio,dimensionless
+d_prime,First-order d-prime reference,dimensionless
+interpretation,Derived Q14 group for moderation model,three_d or billiards
+correct,Derived binary correctness outcome,0 or 1
+confidence,Recorded confidence rating used as ordinal outcome,1 to 7
+velocity,Stimulus velocity task-unit level,task units
+size_pair,Directional stimulus scale-pair code,categorical
+target,Target side code,0 or 1
+trial_c,Centered and standardized within-participant trial order,standard deviation units
+trial_c2,Square of centered trial order,squared standard deviation units

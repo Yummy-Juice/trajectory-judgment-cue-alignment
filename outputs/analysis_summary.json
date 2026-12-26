@@ -13,17 +13,16 @@
     "auc_ratio": 258
   },
   "workflow_switches": {
-    "rebuild_eye": false,
-    "skip_models": false,
-    "reuse_models": true,
+    "skip_models": true,
+    "reuse_models": false,
     "skip_report": false,
     "skip_figures": false,
-    "skip_simulations": false,
+    "skip_simulations": true,
     "skip_questionnaire": false
   },
-  "complete_workflow": true,
-  "status": "completed",
-  "completed_at": "2026-11-05T13:06:14.893389+08:00",
+  "complete_workflow": false,
+  "status": "partial_workflow_completed",
+  "completed_at": "2026-12-26T18:29:50.854198+08:00",
   "mixed_model_simulation": [
     {
       "model": "confidence_accuracy_coupling_glmm",
@@ -67,21 +66,5 @@
       "n_trials": 24615,
       "role": "Parametric simulation on the QC-valid trial design with fitted nuisance parameters"
     }
-  ],
-  "questionnaire_analysis_specification": {
-    "updated_at": "2026-11-11T19:30:37.992273+08:00",
-    "principal_comparisons": {
-      "Q13": "gravity",
-      "Q14": "zero_gravity"
-    },
-    "endpoints_per_question": 10,
-    "metacognitive_measures": [
-      "auc",
-      "meta_d",
-      "m_ratio",
-      "auc_ratio"
-    ],
-    "main_bh_family": "10 endpoints separately within each questionnaire item",
-    "condition_interactions": "supplementary; BH across all six interaction endpoints"
-  }
+  ]
 }

@@ -1,0 +1,20 @@
+{
+  "analysis": "Two exploratory condition-specific questionnaire group comparisons",
+  "input_basis": "Participant-condition metrics and coded Q13/Q14 response groups",
+  "participant_count": 286,
+  "condition_metric_rows": 572,
+  "q13_condition": "gravity",
+  "q14_condition": "zero_gravity",
+  "group_code_legend": {
+    "0": "other or excluded response",
+    "1": "item-specific 3D understanding",
+    "2": "2D billiards-like understanding"
+  },
+  "outputs": [
+    "questionnaire_subject_metrics.csv",
+    "questionnaire_group_comparisons.csv",
+    "questionnaire_sample_flow.csv",
+    "questionnaire_all_conditions_metrics.csv",
+    "questionnaire_trial_model_input.csv"
+  ]
+}

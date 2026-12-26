@@ -55,12 +55,12 @@
     "selected_dyad_bootstrap_replicates": 3500
   },
   "questionnaire": {
-    "behavior_source": "questionnaire_public/behavioral_data",
+    "behavior_source": "questionnaire_public/participant_condition_metrics.csv",
     "main_contrasts": [
       "Q13_gravity",
       "Q14_zero_gravity"
     ],
-    "link": "exact_public_participant_id_to_filename_stem",
+    "link": "participant_id_to_subject",
     "condition_interactions": "condition_by_Q14_interpretation"
   },
   "ordinal_numerics": {

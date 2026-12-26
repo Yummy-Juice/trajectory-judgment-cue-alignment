@@ -264,7 +264,7 @@ def calibration_source(d: pd.DataFrame, rng: np.random.Generator,
 
 def figure2_monitoring() -> None:
     rng = np.random.default_rng(SEED+1)
-    trial = pd.read_csv(ROOT/"cache"/"behavior_model_input.csv")
+    trial = pd.read_csv(ROOT/"data"/"trial_model.csv").assign(behavior_included=1)
     trial = trial[trial.behavior_included.eq(1) & trial.confidence.notna()].copy()
     coef = pd.read_csv(TABLE/"behavior_mixed_model_coefficients.csv")
     cal = calibration_source(trial, rng)
@@ -744,7 +744,7 @@ def figure4_scanpaths() -> None:
 
 
 def figure_s1_task_structure() -> None:
-    d = pd.read_csv(ROOT/"cache"/"behavior_model_input.csv")
+    d = pd.read_csv(ROOT/"data"/"trial_model.csv").assign(behavior_included=1)
     d = d[d.behavior_included.eq(1)].copy()
     d["within_condition_trial"] = d.groupby(["subject", "condition"])["trial_c"].rank(method="first")
     d["trial_bin"] = pd.cut(d.within_condition_trial, bins=np.arange(0, 37, 6),
@@ -926,15 +926,10 @@ def figure_s2_qc() -> None:
 
 
 def response_bars(axes):
-    q = pd.read_csv(ROOT/'questionnaire_public/questionnaire_data_public.csv')
-    billiards = '2D plane motion after collision, like billiards'
-    zero = '3D motion after collision under zero or microgravity; downward gravity need not be considered'
-    gravity = '3D motion after collision with downward gravitational acceleration; downward gravity should be considered'
-    q14 = q.q08_original_q14_zero_gravity_understanding
-    q13 = q.q07_original_q13_gravity_understanding
-    billiards_n = int(q14.eq(billiards).sum())
-    zero_n = int(q14.eq(zero).sum())
-    gravity_n = int(q13.eq(gravity).sum())
+    q = pd.read_csv(ROOT/'questionnaire_public/participant_questionnaire_group_codes.csv')
+    billiards_n = int(q.q14_group_code.eq(2).sum())
+    zero_n = int(q.q14_group_code.eq(1).sum())
+    gravity_n = int(q.q13_group_code.eq(1).sum())
     n = len(q)
     focal_n = billiards_n+zero_n
     colors = [COL['gravity_soft'], COL['zero_soft']]

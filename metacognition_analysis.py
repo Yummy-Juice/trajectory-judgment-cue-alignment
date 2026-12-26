@@ -22,7 +22,7 @@ FIT_SPEC = 'reference_equal_variance_7ratings_relative_c_pseudocount_1over14_v1'
 
 
 def metric_values(data: pd.DataFrame, eligible: bool = True) -> tuple[dict, np.ndarray, np.ndarray]:
-    """Use raw stimulus/response codes, fixed integer confidence, and original QC."""
+    """Estimate signal detection measures from stimulus, response and confidence counts."""
     s = pd.to_numeric(data['ExpectedAnswer'], errors='coerce')
     r = pd.to_numeric(data['UserAnswer'], errors='coerce')
     c = pd.to_numeric(data['ConfidenceRating'], errors='coerce')
@@ -54,26 +54,20 @@ def metric_values(data: pd.DataFrame, eligible: bool = True) -> tuple[dict, np.n
 
 
 def fit_participants(trial: pd.DataFrame, root: Path, log=print) -> pd.DataFrame:
-    checkpoint = root / 'cache' / 'metacognition_fits.csv'
-    prior = {}
-    if checkpoint.exists():
-        old = pd.read_csv(checkpoint, dtype={'subject': str, 'input_mtime_ns': str})
-        prior = {(r['subject'], r['condition']): r for r in old.to_dict('records')}
+    cells = pd.read_csv(root / "data/sdt_counts.csv")
+    observations = cells.loc[cells.index.repeat(cells["count"])].rename(columns={
+        "stimulus": "ExpectedAnswer", "response": "UserAnswer", "confidence": "ConfidenceRating"
+    })
+    groups = observations.groupby(["subject", "condition"])
+    eligibility = trial.drop_duplicates("subject").set_index("subject").auc_included
     rows, count_rows = [], []
-    start, reused = time.monotonic(), 0
-    groups = trial.groupby(['subject', 'condition'], sort=True)
-    for i, ((subject, condition), g) in enumerate(groups, 1):
-        stat = (root / 'behavioral_data' / f'{subject}.csv').stat()
-        old = prior.get((str(subject), condition), {})
-        if (old.get('fit_spec') == FIT_SPEC and str(old.get('input_mtime_ns')) == str(stat.st_mtime_ns)
-                and old.get('input_size') == stat.st_size):
-            result = old.copy()
-            reused += 1
-            _, a, b = metric_values(g, eligible=False)
-        else:
-            result, a, b = metric_values(g, eligible=bool(g.auc_included.iloc[0]))
-        result.update(subject=str(subject), condition=condition,
-                      input_mtime_ns=str(stat.st_mtime_ns), input_size=stat.st_size)
+    start = time.monotonic()
+    keys = cells[["subject", "condition"]].drop_duplicates()
+    for i, (subject, condition) in enumerate(keys.itertuples(index=False, name=None), 1):
+        key = (subject, condition)
+        g = groups.get_group(key) if key in groups.groups else observations.iloc[:0]
+        result, a, b = metric_values(g, eligible=bool(eligibility.get(subject, False)))
+        result.update(subject=subject, condition=condition)
         rows.append(result)
         for stimulus, counts in enumerate([a, b]):
             for k, n in enumerate(counts):
@@ -81,18 +75,16 @@ def fit_participants(trial: pd.DataFrame, root: Path, log=print) -> pd.DataFrame
                 confidence = 7-k if response == 0 else k-6
                 count_rows.append(dict(subject=str(subject), condition=condition, stimulus=stimulus,
                                        response=response, confidence=confidence, count=int(n)))
-        if i % 40 == 0 or i == len(groups):
-            pd.DataFrame(rows).to_csv(checkpoint, index=False, encoding='utf-8-sig')
-            log(f'SDT fits {i}/{len(groups)}, reused {reused}, elapsed {time.monotonic()-start:.1f}s')
+        if i % 40 == 0 or i == len(keys):
+            log(f"SDT fits {i}/{len(keys)}, elapsed {time.monotonic()-start:.1f}s")
     fits = pd.DataFrame(rows)
-    fits.drop(columns=['input_mtime_ns', 'input_size']).to_csv(
-        root/'outputs/tables/metad_mle_subject_condition.csv', index=False, encoding='utf-8-sig')
+    fits.to_csv(root/"outputs/tables/metad_mle_subject_condition.csv", index=False, encoding="utf-8-sig")
     pd.DataFrame(count_rows).to_csv(root/'outputs/tables/metad_input_counts.csv', index=False, encoding='utf-8-sig')
-    return fits
+    return fits, groups
 
 
 def extend_summary(pipeline, trial, summary, qc):
-    fits = fit_participants(trial, pipeline.ROOT, pipeline.write_log)
+    fits, groups = fit_participants(trial, pipeline.ROOT, pipeline.write_log)
     selected = fits[['subject', 'condition'] + EXTRA + ['expected_auc', 'status']].copy()
     summary = summary.merge(selected, on=['subject', 'condition'], how='left', validate='one_to_one')
     old = summary[['subject','condition','auc']].merge(fits[['subject','condition','auc']],
@@ -120,7 +112,7 @@ def extend_summary(pipeline, trial, summary, qc):
     pipeline.save_csv(status,'metad_fit_status_counts.csv')
     predictive=[]
     for row in fits[fits.status.eq('ok')].itertuples():
-        selected=trial[(trial.subject.eq(row.subject))&(trial.condition.eq(row.condition))]
+        selected=groups.get_group((row.subject, row.condition))
         _,a,b=metric_values(selected,eligible=False)
         cuts=np.r_[-np.inf,np.asarray(json.loads(row.relative_criteria))[:6],0,
                    np.asarray(json.loads(row.relative_criteria))[6:],np.inf]

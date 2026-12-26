@@ -4,3 +4,9 @@ __pycache__/
 *.py[cod]
 outputs/logs/
 ~$*
+
+behavioral_data/
+eye_tracking_data/
+*.xlsx
+*.rds
+questionnaire_data_public.*
